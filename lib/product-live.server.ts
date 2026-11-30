@@ -28,7 +28,7 @@ export const T = {
   backlog: AT.backlog.id!, health: AT.health.id!, revenue: AT.revenue.id!, spend: AT.spend.id!, gtm: AT.gtm.id!, gates: AT.gates.id!,
   pics: AT.pics.id!, registry: AT.registry.id!, checklist: AT.checklist.id!, pagePerf: AT.pagePerf.id!, pages: AT.pages.id!,
   comms: AT.comms.id!, roadmaps: AT.roadmaps.id!, announcements: AT.announcements.id!,
-  channels: "tblkriQMXE8DULOFT", team: "tbl35kTjgPye2KTQ0", ants: "tbldfHdLTG8FEIY1f", depts: "tblC2JxYOcofjMbFm", antRequests: "tbl9GARyj0MjQXV6e",
+  tasks: "tblyOuPIvgifN4OOQ", channels: "tblkriQMXE8DULOFT", team: "tbl35kTjgPye2KTQ0", ants: "tbldfHdLTG8FEIY1f", depts: "tblC2JxYOcofjMbFm", antRequests: "tbl9GARyj0MjQXV6e",
 } as const;
 /** AT's field map + extra read-only ids (keeps AT's string index so both kinds of key type-check) */
 const ext = <E extends Record<string, string>>(base: Record<string, string> | undefined, extra: E) => ({ ...base, ...extra }) as Record<string, string> & E;
@@ -210,8 +210,17 @@ async function loadPics(productDeptId: string | undefined, team: Map<string, str
 }
 
 /* ---------------------------------------------------------------- IT & Systems Registry → PRANT sweep findings */
-async function loadSweep(ants: Map<string, string>, pageNames: Map<string, string>) {
-  const rows = await list(T.registry, F.registry);
+async function loadSweep(ants: Map<string, string>, pageNames: Map<string, string>, team: Map<string, string>, schema: TableSchema[]) {
+  // "Fix Task" (registry → Tasks Planning) is optional: it is looked up by name, so the page works whether or not the field exists.
+  const fixTaskField = schema.find((t) => t.id === T.registry)?.fields.find((f) => f.name === "Fix Task" && f.type === "multipleRecordLinks")?.id ?? null;
+  const rows = await listRecords(T.registry, { byFieldId: true, fields: [...Object.values(F.registry), ...(fixTaskField ? [fixTaskField] : [])] });
+  const taskIds = fixTaskField ? [...new Set(rows.flatMap((r) => links(get(r, fixTaskField))))] : [];
+  const tasks = new Map<string, { id: string; name: string; assignee: string }>();
+  if (taskIds.length) {
+    const formula = `OR(${taskIds.slice(0, 80).map((id) => `RECORD_ID()='${id}'`).join(",")})`;
+    const tr = await listRecords(T.tasks, { fields: ["Task", "Assigned To"], filterByFormula: formula });
+    tr.forEach((r) => tasks.set(r.id, { id: r.id, name: str(r.fields["Task"]), assignee: namesOf(team, r.fields["Assigned To"]).join(", ") }));
+  }
   const reqIds = rows.flatMap((r) => links(get(r, F.registry.antReqs)));
   const reqs = new Map<string, { title: string; ant: string }>();
   if (reqIds.length) {
@@ -227,10 +236,11 @@ async function loadSweep(ants: Map<string, string>, pageNames: Map<string, strin
     const swept = str(get(r, F.registry.swept));
     if (swept && (!lastRun || swept > lastRun)) lastRun = swept;
     const antReqs = links(get(r, F.registry.antReqs)).map((id) => ({ id, ...(reqs.get(id) || { title: "ANT Request", ant: "" }) }));
+    const task = fixTaskField ? (tasks.get(links(get(r, fixTaskField))[0] ?? "") ?? null) : null;
     return {
       id: r.id, asset: s(r, F.registry.asset) || "(unnamed asset)", type: s(r, F.registry.type), health, page: namesOf(pageNames, get(r, F.registry.page)).join(", "),
-      env: s(r, F.registry.env), sync: s(r, F.registry.sync), swept: d10(swept), tags, fix: s(r, F.registry.fix), notes: s(r, F.registry.notes), antReqs, task: null,
-      sev: sev(health), status: tags.includes("Out of Scope") ? "Dismissed" : antReqs.length ? "Assigned" : "To do", assignee: antReqs[0]?.ant || "",
+      env: s(r, F.registry.env), sync: s(r, F.registry.sync), swept: d10(swept), tags, fix: s(r, F.registry.fix), notes: s(r, F.registry.notes), antReqs, task,
+      sev: sev(health), status: tags.includes("Out of Scope") ? "Dismissed" : antReqs.length || task ? "Assigned" : "To do", assignee: antReqs[0]?.ant || task?.assignee || "",
     };
   });
   return { lastRun, findings };
@@ -383,7 +393,7 @@ export async function loadProductPayload(): Promise<LivePayload> {
           .filter((p) => p.page && p.views > 0);
       },
       async sweep() {
-        return loadSweep(ants.all, pageNames);
+        return loadSweep(ants.all, pageNames, team.all, schema);
       },
       async sitemapTotal() {
         return pageRows.length;

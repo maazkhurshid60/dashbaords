@@ -120,7 +120,7 @@ export interface TableSchema {
 /** Table and field definitions of the base (field names, types, select choices). */
 export async function getSchema(): Promise<TableSchema[]> {
   const r = (await call(`${API}/meta/bases/${BASE_ID}/tables`, {
-    next: { revalidate: 600, tags: ["at:schema"] },
+    next: { revalidate: 600, tags: ["at:schema", ALL_TAG] }, // ALL_TAG: the refresh button also picks up newly added fields
   })) as { tables: TableSchema[] };
   return r.tables;
 }

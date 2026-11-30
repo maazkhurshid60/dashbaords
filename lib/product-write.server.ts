@@ -1,5 +1,5 @@
 import "server-only";
-import { AirtableError, createRecord, getSchema, listRecords, str, updateRecord, type Fields } from "./airtable.server";
+import { AirtableError, createRecord, deleteRecord, getSchema, listRecords, str, updateRecord, type Fields } from "./airtable.server";
 import { AT } from "./product-data";
 import { F, T } from "./product-live.server";
 
@@ -146,9 +146,8 @@ async function handleAction(b: WriteBody): Promise<{ ok: true; id?: string }> {
     }
     case "assignFix": {
       const kind = b.assignee?.kind, aid = String(b.assignee?.id ?? "");
-      if (kind !== "ant")
-        throw new WriteError("Assigning a fix to a person needs the IT & Systems Registry › Fix Task field, which isn't in Airtable yet. Pick an ANT instead.", 501);
-      if (!/^rec[A-Za-z0-9]{14}$/.test(aid)) throw new WriteError("Pick an ANT from the ANT Library");
+      if (kind !== "ant" && kind !== "person") throw new WriteError("Pick an ANT or a team member");
+      if (!/^rec[A-Za-z0-9]{14}$/.test(aid)) throw new WriteError(kind === "ant" ? "Pick an ANT from the ANT Library" : "Pick a team member");
       const r = await recordOf(T.registry, String(b.registryId ?? ""), [REG.asset, REG.fix, REG.notes]);
       const notes = typeof b.notes === "string" ? b.notes.slice(0, 5000) : str(r.fields[REG.notes]);
       if (notes !== str(r.fields[REG.notes])) await updateRecord(T.registry, r.id, { [REG.notes]: notes }, [REG.notes], false);
@@ -156,6 +155,28 @@ async function handleAction(b: WriteBody): Promise<{ ok: true; id?: string }> {
       const desc = [str(r.fields[REG.fix]) && `Fix needed: ${str(r.fields[REG.fix])}`, notes && `Notes: ${notes}`, "Logged from the Product Dashboard (PRANT sweep finding)."]
         .filter(Boolean)
         .join("\n\n");
+
+      if (kind === "person") {
+        /* A team member: create a Tasks Planning task assigned to them and link it from the registry row ("Fix Task"). */
+        await recordOf(T.team, aid, [F.team.name]); // must be a real team member
+        const fixField = (await getSchema()).find((t) => t.id === T.registry)?.fields.find((f) => f.name === "Fix Task" && f.type === "multipleRecordLinks");
+        if (!fixField) throw new WriteError("The IT & Systems Registry › Fix Task field isn't in Airtable yet. Pick an ANT instead.", 501);
+        const linked = await recordOf(T.registry, r.id, [fixField.id]);
+        if (Array.isArray(linked.fields[fixField.id]) && (linked.fields[fixField.id] as unknown[]).length) {
+          throw new WriteError("This finding already has a fix task", 409);
+        }
+        const taskFields = { Task: `Fix: ${asset}`, "Assigned To": [aid], "Task Details": desc.slice(0, 2000), Status: "Not Started" };
+        const audit = { dashboard: "Product", area: "PRANT sweep · assign fix" };
+        const task = await createRecord(T.tasks, taskFields, Object.keys(taskFields), false, audit);
+        try {
+          await updateRecord(T.registry, r.id, { "Fix Task": [task.id] }, ["Fix Task"], false, audit);
+        } catch (e) {
+          await deleteRecord(T.tasks, task.id, audit).catch(() => {}); // don't leave a task nobody can see from the finding
+          throw e;
+        }
+        return { ok: true, id: task.id };
+      }
+
       const fields = {
         [AR.title]: `Fix: ${asset}`, [AR.desc]: desc, [AR.ant]: [aid], [AR.registry]: [r.id], [AR.origin]: "User", [AR.status]: "Not Started", [AR.location]: "Hub",
       };
