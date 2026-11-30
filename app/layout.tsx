@@ -4,6 +4,7 @@ import { Plus_Jakarta_Sans } from "next/font/google";
 import { AppShell } from "@/components/AppShell";
 import { ToastProvider } from "@/components/ui";
 import { ChatWidget } from "@/components/ant/ChatWidget";
+import { loadNavEntries } from "@/lib/nav-live";
 import "./globals.css";
 
 const jakarta = Plus_Jakarta_Sans({
@@ -16,12 +17,14 @@ export const metadata: Metadata = {
   description: "VCG operations and productivity dashboards, backed by the VCG Intranet Airtable base.",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // Sidebar menu from Airtable (Site Map & Architecture); null → AppShell keeps its built-in menu.
+  const nav = await loadNavEntries();
   return (
     <html lang="en" className={`${jakarta.variable} antialiased`}>
       <body className="min-h-screen">
         <ToastProvider>
-          <AppShell>{children}</AppShell>
+          <AppShell nav={nav ?? undefined}>{children}</AppShell>
           <ChatWidget />
         </ToastProvider>
       </body>

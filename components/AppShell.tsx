@@ -26,6 +26,7 @@ import {
 } from "./icons";
 import { Avatar } from "./ui";
 import { cx } from "@/lib/utils";
+import type { NavEntry } from "@/lib/nav-live";
 
 export const AIRTABLE_BASE_URL = "https://airtable.com/appLH1D7ME6mU1zgE";
 
@@ -48,9 +49,17 @@ const NAV: { href?: string; label: string; Icon: typeof IconGrid; mobile?: strin
   { label: "Automations", Icon: IconCommand },
 ];
 
-export function AppShell({ children }: { children: ReactNode }) {
+export function AppShell({ children, nav }: { children: ReactNode; nav?: NavEntry[] }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
+  // Menu from Airtable when it has one; otherwise the built-in list above. Icons and the short phone labels
+  // are looked up in the built-in list by path or name (an unknown page gets a plain icon and no phone tab).
+  const items = nav
+    ? nav.map((e) => {
+        const known = NAV.find((n) => (e.href && n.href === e.href) || n.label.toLowerCase() === e.label.toLowerCase());
+        return { href: e.href, label: e.label, Icon: known?.Icon ?? IconGrid, mobile: e.href ? known?.mobile : undefined };
+      })
+    : NAV;
   const isActive = (href?: string) => !!href && (href === "/" ? path === "/" : path === href || path.startsWith(href + "/"));
   if (path === "/login" || path.startsWith("/shared/")) return <>{children}</>;
 
@@ -82,7 +91,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         <ul className={cx("scroll-thin flex flex-1 flex-col gap-1.5 overflow-y-auto", !open && "items-center")}>
-          {NAV.map(({ href, label, Icon }) => {
+          {items.map(({ href, label, Icon }) => {
             const active = isActive(href);
             const cls = cx(
               "flex items-center gap-3 rounded-2xl transition",
@@ -153,7 +162,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         aria-label="Main"
         className="fixed inset-x-0 bottom-0 z-40 flex justify-around border-t border-line bg-white/95 px-2 py-2 backdrop-blur md:hidden"
       >
-        {NAV.filter((n) => n.mobile).map(({ href, mobile, Icon }) => (
+        {items.filter((n) => n.mobile).map(({ href, mobile, Icon }) => (
           <Link
             key={href}
             href={href!}
