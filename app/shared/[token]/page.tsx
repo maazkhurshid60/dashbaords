@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { loadPics } from "@/lib/pics-live";
+import { type Comment, listComments } from "@/lib/pics-comments";
 import { accessFor, getShare } from "@/lib/pics-shares";
 import type { PicsRecord } from "@/lib/types";
+import { CommentForm, EditableChecklist } from "./SharedActions";
 
 /* A shared P.I.C.S, opened from a link made by the Share dialog (OPS-22).
    Rendered without the app shell (see AppShell) and reachable without the team password (see proxy.ts), so this
@@ -69,6 +71,13 @@ export default async function SharedPage({ params, searchParams }: { params: Pro
   }
   if (!rec) return <Notice title="Nothing to show">The shared item couldn&apos;t be found. It may have been removed.</Notice>;
 
+  let comments: Comment[] = [];
+  try {
+    comments = await listComments(rec.id);
+  } catch {
+    /* comments are optional: the page still opens without them */
+  }
+  const canComment = !!access.who && access.role !== "Viewer";
   const inc = share.include;
   const tasks = rec.roadmapRows.filter((r) => /task/i.test(r.type));
   const phases = rec.roadmapRows.filter((r) => !/task/i.test(r.type));
@@ -88,7 +97,11 @@ export default async function SharedPage({ params, searchParams }: { params: Pro
             <span className="rounded-full bg-white px-3 py-1">{share.expiresAt ? `Link works until ${fmt(share.expiresAt)}` : "Link doesn't expire"}</span>
           </div>
           <p className="text-[12.5px] text-muted">
-            View only{access.role !== "Viewer" ? ` — ${access.role.toLowerCase()} actions from a shared link aren't available yet` : ""}.
+            {access.role === "Editor"
+              ? "You can read, comment, and tick checklist items."
+              : access.role === "Commenter"
+                ? "You can read and leave comments."
+                : "View only."}
           </p>
           {share.message && <p className="rounded-xl bg-white p-3 text-[13px] text-ink-2">{share.message}</p>}
         </header>
@@ -124,7 +137,22 @@ export default async function SharedPage({ params, searchParams }: { params: Pro
 
         {inc["Checklists"] && (
           <Section title="Checklists">
-            {rec.checklist.length ? (
+            {rec.checklist.length && access.role === "Editor" && k ? (
+              <EditableChecklist
+                token={token}
+                k={k}
+                items={rec.checklist
+                  .filter((c) => !!c.atId)
+                  .map((c) => ({
+                    atId: c.atId as string,
+                    item: c.item,
+                    due: c.due ? fmt(c.due) : "",
+                    done: c.status === "done",
+                    overdue: c.status === "overdue",
+                    locked: !!c.approvalStatus && c.approvalStatus !== "Not Started",
+                  }))}
+              />
+            ) : rec.checklist.length ? (
               <ul className="divide-y divide-line text-[13px]">
                 {rec.checklist.map((c, i) => (
                   <li key={i} className="flex items-start justify-between gap-3 py-2">
@@ -160,6 +188,26 @@ export default async function SharedPage({ params, searchParams }: { params: Pro
             )}
           </Section>
         )}
+
+        <Section title={`Comments${comments.length ? ` (${comments.length})` : ""}`}>
+          {comments.length ? (
+            <ul className="space-y-3">
+              {comments.map((c) => (
+                <li key={c.id} className="rounded-xl bg-plane p-3 text-[13px]">
+                  <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted">
+                    <b className="text-ink">{c.author}</b>
+                    <span>{c.role}</span>
+                    <span>· {fmt(c.at)}</span>
+                  </div>
+                  <p className="mt-1 whitespace-pre-line text-ink-2">{c.text}</p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <Empty what="comments" />
+          )}
+          {canComment && k && <CommentForm token={token} k={k} />}
+        </Section>
       </div>
     </main>
   );
