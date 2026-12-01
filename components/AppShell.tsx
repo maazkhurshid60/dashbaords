@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Children, useEffect, useRef, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { Children, createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   IconBell,
   IconBook,
@@ -49,7 +49,23 @@ const NAV: { href?: string; label: string; Icon: typeof IconGrid; mobile?: strin
   { label: "Automations", Icon: IconCommand },
 ];
 
-export function AppShell({ children, nav }: { children: ReactNode; nav?: NavEntry[] }) {
+/* The signed-in person, when the site uses personal sign-in (lib/auth-config.ts). Without it the top bar keeps its
+   built-in profile card. */
+export interface Me {
+  name: string;
+  email: string;
+  role: string;
+}
+const MeContext = createContext<Me | undefined>(undefined);
+const initialsOf = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join("") || "?";
+
+export function AppShell({ children, nav, me }: { children: ReactNode; nav?: NavEntry[]; me?: Me }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   // Menu from Airtable when it has one; otherwise the built-in list above. Icons and the short phone labels
@@ -61,9 +77,10 @@ export function AppShell({ children, nav }: { children: ReactNode; nav?: NavEntr
       })
     : NAV;
   const isActive = (href?: string) => !!href && (href === "/" ? path === "/" : path === href || path.startsWith(href + "/"));
-  if (path === "/login" || path.startsWith("/shared/")) return <>{children}</>;
+  if (path === "/login" || path.startsWith("/shared/") || path.startsWith("/auth/")) return <>{children}</>;
 
   return (
+    <MeContext.Provider value={me}>
     <div className="flex min-h-screen bg-shell">
       <nav
         aria-label="Main"
@@ -178,6 +195,7 @@ export function AppShell({ children, nav }: { children: ReactNode; nav?: NavEntr
         ))}
       </nav>
     </div>
+    </MeContext.Provider>
   );
 }
 
@@ -194,6 +212,7 @@ export function TopBar({
   query?: string;
   onQuery?: (q: string) => void;
 }) {
+  const me = useContext(MeContext);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!onQuery) return;
@@ -234,10 +253,10 @@ export function TopBar({
         </button>
         <SettingsMenu />
         <div className="flex shrink-0 items-center gap-3">
-          <Avatar initials="ID" size={42} />
+          <Avatar initials={me ? initialsOf(me.name) : "ID"} size={42} />
           <div className="hidden leading-tight xl:block">
-            <div className="text-[13px] font-semibold">Isis Darks</div>
-            <div className="text-[11px] text-muted">VCG Intranet</div>
+            <div className="text-[13px] font-semibold">{me ? me.name : "Isis Darks"}</div>
+            <div className="text-[11px] text-muted">{me ? me.role : "VCG Intranet"}</div>
           </div>
         </div>
       </div>
@@ -248,7 +267,14 @@ export function TopBar({
 /* ⚙ menu in the top bar: profile, what the intranet is, and the Airtable link
    (moved here from the right-hand side panel at the client's request). */
 function SettingsMenu() {
+  const me = useContext(MeContext);
   const [open, setOpen] = useState(false);
+  const router = useRouter();
+  const signOut = async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    router.replace("/login");
+    router.refresh();
+  };
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -281,18 +307,24 @@ function SettingsMenu() {
       {open && (
         <div className="absolute right-0 top-11 z-50 w-72 rounded-2xl border border-line bg-white p-5 text-center shadow-pop">
           <div className="flex justify-center">
-            <Avatar initials="ID" size={56} ring />
+            <Avatar initials={me ? initialsOf(me.name) : "ID"} size={56} ring />
           </div>
-          <div className="mt-3 text-[15px] font-semibold">Isis Darks</div>
-          <div className="text-[11.5px] text-muted">CEO · Executive</div>
+          <div className="mt-3 text-[15px] font-semibold">{me ? me.name : "Isis Darks"}</div>
+          <div className="text-[11.5px] text-muted">{me ? `${me.role} · ${me.email}` : "CEO · Executive"}</div>
           <div className="mt-3 text-[16px] font-extrabold tracking-tight">VCG Intranet</div>
           <p className="mt-1 text-[12px] leading-relaxed text-ink-2">Operations, P.I.C.S roadmaps and team productivity in one place.</p>
           <a href={AIRTABLE_BASE_URL} target="_blank" rel="noopener" className="btn btn-dark mt-4 h-9 w-full">
             Open Airtable
           </a>
-          <a href="/api/login" className="btn mt-2 h-9 w-full">
-            Sign out
-          </a>
+          {me ? (
+            <button type="button" onClick={() => void signOut()} className="btn mt-2 h-9 w-full">
+              Sign out
+            </button>
+          ) : (
+            <a href="/api/login" className="btn mt-2 h-9 w-full">
+              Sign out
+            </a>
+          )}
         </div>
       )}
     </div>
